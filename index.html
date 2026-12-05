@@ -231,6 +231,7 @@ textarea{min-height:70px;resize:vertical}
 input[type=checkbox]{width:22px;height:22px;min-height:0;accent-color:var(--deep)}
 .check{display:flex;align-items:center;gap:10px;font-weight:700}
 .lines{display:flex;flex-direction:column;gap:8px}
+.lotend{display:flex;flex-direction:column;align-items:flex-end;gap:6px}form.adjform .f{flex:1 1 140px}input.lotexp{width:auto;min-width:9.5em;padding:6px 8px;min-height:36px}
 .line{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr) 40px;gap:6px;align-items:center}
 .line.l3{grid-template-columns:minmax(0,2fr) minmax(0,1fr) 40px}
 .line.l3d{grid-template-columns:minmax(0,220px) 40px}
@@ -480,6 +481,12 @@ function expenseEntries(){return memo("exp",()=>{
   return out.sort((a,b)=>a.date<b.date?1:-1)})}
 function lowStock(){const si=stockInfo();return all("products").filter(p=>+p.min>0&&si[p.id]&&si[p.id].stock<+p.min)}
 function expiringLots(maxDays=30){const si=stockInfo();const out=[];all("products").forEach(p=>(si[p.id]?.lots||[]).forEach(l=>{if(l.expiry){const d=daysTo(l.expiry);if(d<=maxDays)out.push({p,l,d})}}));return out.sort((a,b)=>a.d-b.d)}
+function lotExpInput(p,l){return READONLY?"":`<input class="lotexp" aria-label="Valable jusqu’au" title="Valable jusqu’au" type="date" value="${l.expiry||""}" data-lotexp="${esc(l.id)}" data-p="${p.id}" data-mv="${l.fromMove?1:""}">`}
+function setLotExpiry(pid,lid,isMove,v){v=v||null;
+  if(isMove){const m=get("moves",lid);if(m)put("moves",{...m,expiry:v});return}
+  const l=get("lots",lid);if(!l)return;put("lots",{...l,expiry:v});
+  const pu=l.purchaseId&&get("purchases",l.purchaseId);const i=+String(lid).split("-").pop();
+  if(pu&&pu.lines&&pu.lines[i]&&pu.lines[i].p===pid){const lines=pu.lines.map((x,j)=>j===i?{...x,expiry:v}:x);put("purchases",{...pu,lines})}}
 function expPill(d){if(d<0)return `<span class="pill bad">Périmé depuis ${-d} j</span>`;if(d===0)return `<span class="pill bad">Expire aujourd’hui</span>`;if(d<=7)return `<span class="pill warn">${d} j restants</span>`;if(d<=30)return `<span class="pill info">${d} j restants</span>`;return `<span class="pill neutral">${fDate(addDays(today(),d))}</span>`}
 function marginPill(m){if(!isFinite(m))return `<span class="pill neutral">–</span>`;return `<span class="pill ${m>=.7?"good":m>=.55?"warn":"bad"}">${pct(m)}</span>`}
 const hasDemo=()=>COLS.some(c=>all(c).some(o=>o.demo));
@@ -754,7 +761,7 @@ function stockDates(){
   rows.sort((a,b)=>a.d-b.d);
   if(!rows.length)return `<div class="card">${emptyBox("bunny","Aucun lot en stock","Saisissez un achat avec sa date de validité : Koji Tea vous préviendra avant qu’il ne périme.")}</div>`;
   return `<div class="card"><p class="small muted" style="margin-top:0">Les ventes consomment toujours d’abord le lot qui périme en premier.</p><div class="tbl-wrap"><table><thead><tr><th>Produit</th><th class="n">Reste</th><th>Valable jusqu’au</th><th></th><th></th></tr></thead><tbody>
-  ${rows.map(({p,l,d})=>`<tr><td><b>${esc(p.name)}</b><div class="tiny muted">reçu le ${fDate(l.date)}</div></td><td class="n">${fQty(l.left,p.unit)}</td><td>${l.expiry?fDate(l.expiry):"<span class='muted'>Sans date</span>"}</td><td>${l.expiry?expPill(d):""}</td>
+  ${rows.map(({p,l,d})=>`<tr><td><b>${esc(p.name)}</b><div class="tiny muted">reçu le ${fDate(l.date)}</div></td><td class="n">${fQty(l.left,p.unit)}</td><td>${READONLY?(l.expiry?fDate(l.expiry):"<span class='muted'>Sans date</span>"):lotExpInput(p,l)}</td><td>${l.expiry?expPill(d):""}</td>
     <td class="n">${d<=7&&!READONLY?`<button class="btn sm danger" data-act="wasteLot" data-p="${p.id}" data-l="${l.id}" data-q="${l.left}" data-confirm="Jeter ${esc(fQty(l.left,p.unit))} ?">Jeter</button>`:""}</td></tr>`).join("")}
   </tbody></table></div></div>`;
 }
@@ -1209,9 +1216,9 @@ function productSheet(id){
   const p=id?get("products",id):{unit:"g",cat:"Thé"};const si=id?stockInfo()[id]:null;attInit("products",id,p.files);
   openSheet(`<div class="sheet-head"><h2>${id?esc(p.name):"Nouveau produit"}</h2><button class="x" data-act="close" aria-label="Fermer">×</button></div>
   ${id?`<div class="kpis" style="grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:14px"><div class="kpi hero"><span class="label">En stock</span><b>${fQty(si.stock,p.unit)}</b><small>valeur ${chf(Math.max(si.stock,0)*p.cost)}</small></div><div class="kpi"><span class="label">Consommé</span><b>${fQty(si.used,p.unit)}</b><small>depuis le début</small></div></div>
-   ${si.lots.length?`<div class="label">Lots en stock</div><div class="list" style="margin-bottom:14px">${si.lots.map(l=>`<div class="item"><div class="main"><b class="num">${fQty(l.left,p.unit)}</b><span class="tiny muted">reçu le ${fDate(l.date)}</span></div><div class="end">${l.expiry?expPill(daysTo(l.expiry)):`<span class="pill neutral">Sans date</span>`}</div></div>`).join("")}</div>`:""}
-   <form data-submit="adjust" data-id="${p.id}" class="calc" style="align-items:flex-end;margin-bottom:16px"><div class="f grow"><label for="adjQty">Corriger le stock (quantité réelle en ${p.unit})</label><input id="adjQty" name="qty" type="number" step="any" min="0" inputmode="decimal" required></div>
-   <div class="f grow"><label for="adjWhy">Raison</label><select id="adjWhy" name="why"><option>Inventaire</option><option>Perte / casse</option><option>Produit jeté (périmé)</option><option>Consommation personnelle</option><option>Ajout sans facture</option></select></div><button class="btn">Corriger</button></form>`:""}
+   ${si.lots.length?`<div class="label">Lots en stock</div><div class="list" style="margin-bottom:14px">${si.lots.map(l=>`<div class="item"><div class="main"><b class="num">${fQty(l.left,p.unit)}</b><span class="tiny muted">reçu le ${fDate(l.date)}</span></div><div class="end lotend">${lotExpInput(p,l)}<span data-lotpill="${esc(l.id)}">${l.expiry?expPill(daysTo(l.expiry)):`<span class="pill neutral">Sans date</span>`}</span></div></div>`).join("")}</div><p class="tiny muted" style="margin:-8px 0 14px">Touchez la date d’un lot pour la saisir ou la corriger.</p>`:""}
+   <form data-submit="adjust" data-id="${p.id}" class="calc adjform" style="align-items:flex-end;margin-bottom:16px"><div class="f grow"><label for="adjQty">Corriger le stock (quantité réelle en ${p.unit})</label><input id="adjQty" name="qty" type="number" step="any" min="0" inputmode="decimal" required></div>
+   <div class="f grow"><label for="adjWhy">Raison</label><select id="adjWhy" name="why"><option>Inventaire</option><option>Perte / casse</option><option>Produit jeté (périmé)</option><option>Consommation personnelle</option><option>Ajout sans facture</option></select></div><div class="f grow"><label for="adjExp">Valable jusqu’au <span class="muted">(si ajout)</span></label><input id="adjExp" name="expiry" type="date"></div><button class="btn">Corriger</button></form>`:""}
   <form data-submit="product" data-id="${id||""}"><div class="fields">
     ${field("pName","Nom",`<input id="pName" name="name" required value="${esc(p.name||"")}" placeholder="ex. Perles de tapioca">`,true)}
     ${field("pCat","Catégorie",`<select id="pCat" name="cat">${PCATS.map(c=>opt(c,c,p.cat)).join("")}</select>`)}
@@ -1419,6 +1426,10 @@ document.addEventListener("change",e=>{
   if(t.dataset.sline!==undefined&&t.dataset.k==="p"){window.__esales[+t.dataset.sline].p=t.value}
   if(t.dataset.line!==undefined&&t.dataset.k==="p"){window.__lines[+t.dataset.line].p=t.value;$("#puLines").innerHTML=purchaseLines()}
   if(t.dataset.rline!==undefined&&t.dataset.k==="p"){window.__recipe[+t.dataset.rline].p=t.value;$("#mLines").innerHTML=recipeLines();$("#mCalc").innerHTML=recipeCalc($("#mPrice").value)}
+  if(t.dataset.lotexp!==undefined){if(READONLY){toast("Ce compte peut seulement consulter les données.","bunny");return}
+    setLotExpiry(t.dataset.p,t.dataset.lotexp,!!t.dataset.mv,t.value);
+    const pl=document.querySelector(`[data-lotpill="${CSS.escape(t.dataset.lotexp)}"]`);if(pl)pl.innerHTML=t.value?expPill(daysTo(t.value)):`<span class="pill neutral">Sans date</span>`;
+    toast(t.value?"Date de validité enregistrée : "+fDate(t.value)+".":"Date de validité retirée.","bear")}
   const c=t.dataset.change;
   if(c==="posEvent"){ls("kojitea-event",t.value);render()}
   if(c==="year"){UI.year=t.value;render()}
@@ -1439,7 +1450,7 @@ document.addEventListener("submit",e=>{
   }
   if(kind==="adjust"){
     const p=get("products",id);const cur=stockInfo()[id].stock;const diff=N(d.qty)-cur;
-    if(Math.abs(diff)>1e-9){put("moves",{productId:id,qty:diff,date:today(),reason:d.why,value:diff*(+p.cost||0)});toast(`Stock corrigé : ${diff>0?"+":""}${fQty(diff,p.unit)}.`,"bear")}
+    if(Math.abs(diff)>1e-9){put("moves",{productId:id,qty:diff,date:today(),reason:d.why,value:diff*(+p.cost||0),...(diff>0&&d.expiry?{expiry:d.expiry}:{})});toast(`Stock corrigé : ${diff>0?"+":""}${fQty(diff,p.unit)}.`,"bear")}
     closeSheet();
   }
   if(kind==="inventory"){
