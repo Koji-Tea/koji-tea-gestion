@@ -308,8 +308,20 @@ const fDay=s=>s?new Date(s+"T12:00:00").toLocaleDateString("fr-CH",{weekday:"sho
 const fMonth=m=>new Date(m+"-15T12:00:00").toLocaleDateString("fr-CH",{month:"long",year:"numeric"});
 const fTime=ts=>new Date(ts).toLocaleTimeString("fr-CH",{hour:"2-digit",minute:"2-digit"});
 const sum=(a,f=x=>x)=>a.reduce((s,x)=>s+(+f(x)||0),0);
-const UNITS={g:"g",ml:"ml",pce:"pce"};
-function fQty(q,u){q=+q||0;if(u==="g"&&Math.abs(q)>=1000)return num(q/1000,2)+" kg";if(u==="ml"&&Math.abs(q)>=1000)return num(q/1000,2)+" L";return num(q,u==="pce"?0:1)+" "+(UNITS[u]||u||"")}
+const UNITS={g:"g",kg:"kg",l:"l",ml:"ml",pce:"pce"};
+/* Unités de stock : base commune + facteur (kg = 1000 g, l = 1000 ml) pour convertir entre unités compatibles. */
+const SBASE={g:["g",1],kg:["g",1000],ml:["ml",1],l:["ml",1000],pce:["pce",1]};
+const unitFactor=(a,b)=>{const x=SBASE[a],y=SBASE[b];return x&&y&&x[0]===y[0]?x[1]/y[1]:null};
+function fQty(q,u){q=+q||0;if(u==="g"&&Math.abs(q)>=1000)return num(q/1000,2)+" kg";if(u==="ml"&&Math.abs(q)>=1000)return num(q/1000,2)+" l";return num(q,u==="pce"?0:u==="kg"||u==="l"?3:1)+" "+(UNITS[u]||u||"")}
+/* Convertit toutes les quantités d’un produit (lots, mouvements, achats, carte, ventes) d’un facteur f. */
+function scaleProductQty(pid,f,src,save){
+  const sc=q=>Math.round((+q||0)*f*1e6)/1e6;
+  src("lots").filter(l=>l.productId===pid).forEach(l=>save("lots",{...l,qty:sc(l.qty)}));
+  src("moves").filter(m=>m.productId===pid).forEach(m=>save("moves",{...m,qty:sc(m.qty)}));
+  src("purchases").filter(x=>(x.lines||[]).some(l=>l.p===pid)).forEach(x=>save("purchases",{...x,lines:x.lines.map(l=>l.p===pid?{...l,qty:sc(l.qty)}:l)}));
+  src("menu").filter(m=>(m.recipe||[]).some(l=>l.p===pid)).forEach(m=>save("menu",{...m,recipe:m.recipe.map(l=>l.p===pid?{...l,q:sc(l.q)}:l)}));
+  src("sales").filter(b=>(b.tickets||[]).some(t=>(t.items||[]).some(i=>(i.u||[]).some(([p])=>p===pid)))).forEach(b=>save("sales",{...b,tickets:b.tickets.map(t=>({...t,items:(t.items||[]).map(i=>({...i,u:(i.u||[]).map(([p,q])=>p===pid?[p,sc(q)]:[p,q])}))}))}));
+}
 function ls(k,v){try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v)}catch(e){return null}}
 const DEV=(()=>{let d=ls("kojitea-device");if(!d){d=Math.random().toString(36).slice(2,6);ls("kojitea-device",d)}return d})();
 
@@ -510,6 +522,7 @@ function makeDemo(base){
     steps:"Porter l’eau à ébullition à gros bouillons.\nVerser les perles et remuer pour qu’elles ne collent pas.\nCuire 25 minutes à couvert, puis laisser reposer 20 minutes hors du feu.\nRincer à l’eau froide et mélanger avec le sirop.",note:"À utiliser dans les 4 heures. Ne pas mettre au frigo : les perles durcissent."});
   out.cashcounts.push({id:"dk-0",ts:D(-10)+"T08:30:00.000Z",date:D(-10),kind:"Comptage",amount:200,note:"Fond de départ",demo:true});
   ex(-58,"Assurances & taxes","Assurance RC entreprise",280);ex(-40,"Marketing","Flyers et autocollants",90);ex(-38,"Énergie & gaz","Cartouches de gaz",24,e1);ex(-20,"Marketing","Stickers mascottes",45);ex(-10,"Énergie & gaz","Glace pilée",18,e3);
+  out.products.filter(p=>p.unit==="ml").forEach(p=>{scaleProductQty(p.id,.001,c=>out[c],(c,o)=>{const a=out[c];a[a.findIndex(x=>x.id===o.id)]=o});p.unit="l";p.cost*=1000;p.min/=1000});
   return out;
 }
 /*DEMO-END*/
@@ -713,7 +726,7 @@ function stockProducts(){
   return `<div class="row" style="margin-bottom:12px"><input id="stockSearch" class="grow" style="max-width:340px" placeholder="Rechercher un produit" value="${esc(UI.q)}" data-input="search"><span class="small muted">Valeur du stock : <b class="num" style="color:var(--ink)">${chf(value)}</b></span></div>
   <div class="grid g2">${cats.map(c=>`<div class="card"><h3>${esc(c)}</h3><div class="list">${ps.filter(p=>(p.cat||"Autre")===c).map(p=>{const r=si[p.id];const low=+p.min>0&&r.stock<+p.min;const ne=r.lots.filter(l=>l.expiry).map(l=>daysTo(l.expiry))[0];
     const fill=+p.min>0?Math.min(1,r.stock/(p.min*3)):null;
-    return `<div class="item click" data-act="openProduct" data-id="${p.id}"><div class="main"><b>${esc(p.name)}</b><span class="tiny muted">${chf(p.cost*(p.unit==="pce"?1:1000))} / ${p.unit==="pce"?"pce":p.unit==="g"?"kg":"L"}${ne!==undefined&&ne<=30?" · "+(ne<0?"lot périmé":"lot à "+ne+" j"):""}${clipTag(p)}</span>
+    return `<div class="item click" data-act="openProduct" data-id="${p.id}"><div class="main"><b>${esc(p.name)}</b><span class="tiny muted">${chf(p.cost*(p.unit==="g"||p.unit==="ml"?1000:1))} / ${p.unit==="g"?"kg":p.unit==="ml"?"l":p.unit}${ne!==undefined&&ne<=30?" · "+(ne<0?"lot périmé":"lot à "+ne+" j"):""}${clipTag(p)}</span>
       ${fill!==null?`<div class="hbar" style="height:6px;margin-top:6px;max-width:200px"><span style="width:${Math.max(fill,0)*100}%;background:${low?"var(--warn)":"var(--matcha)"}"></span></div>`:""}</div>
       <div class="end"><b class="num" style="color:${r.stock<0?"var(--bad)":"inherit"}">${fQty(r.stock,p.unit)}</b><div>${low?`<span class="pill warn">Stock bas</span>`:ne!==undefined&&ne<0?`<span class="pill bad">Périmé</span>`:""}</div></div></div>`}).join("")}</div></div>`).join("")}</div>`;
 }
@@ -979,7 +992,7 @@ function fIng(q,u){
   const lab={pce:pl?"pièces":"pièce",cc:"c. à café",cs:"c. à soupe",pincee:pl?"pincées":"pincée",tasse:pl?"tasses":"tasse"}[u]??u;
   return n+(lab?" "+lab:"");
 }
-function ingCost(i,f){const k=String(i.n||"").trim().toLowerCase();const p=all("products").find(p=>p.name.toLowerCase()===k);const c=UCONV[i.u];if(!p||!(+i.q)||!c||c[0]!==p.unit)return null;return (+i.q)*f*c[1]*(+p.cost||0)}
+function ingCost(i,f){const k=String(i.n||"").trim().toLowerCase();const p=all("products").find(p=>p.name.toLowerCase()===k);const c=UCONV[i.u],b=p&&SBASE[p.unit];if(!p||!(+i.q)||!c||!b||c[0]!==b[0])return null;return (+i.q)*f*c[1]/b[1]*(+p.cost||0)}
 const splitSteps=s=>String(s||"").split(/\n+/).map(x=>x.replace(/^\s*(\d+[.)]|[-•*])\s*/,"").trim()).filter(Boolean);
 const rcats=()=>[...new Set(["Boissons","Sirops & bases","Toppings","Pâtisseries","Autres",...all("recipes").map(r=>r.cat)])].filter(Boolean);
 const rCover=r=>(r.files||[]).find(isImg);
@@ -1184,9 +1197,9 @@ function productSheet(id){
   <form data-submit="product" data-id="${id||""}"><div class="fields">
     ${field("pName","Nom",`<input id="pName" name="name" required value="${esc(p.name||"")}" placeholder="ex. Perles de tapioca">`,true)}
     ${field("pCat","Catégorie",`<select id="pCat" name="cat">${PCATS.map(c=>opt(c,c,p.cat)).join("")}</select>`)}
-    ${field("pUnit","Unité de stock",`<select id="pUnit" name="unit">${opt("g","grammes (g)",p.unit)}${opt("ml","millilitres (ml)",p.unit)}${opt("pce","pièces",p.unit)}</select>`)}
-    ${field("pCost","Coût par unité (CHF)",`<input id="pCost" name="cost" type="number" step="any" min="0" value="${p.cost??""}" placeholder="ex. 0.012 par g">`)}
-    ${field("pMin","Alerte si moins de",`<input id="pMin" name="min" type="number" step="any" min="0" value="${p.min??""}" placeholder="ex. 3000">`)}
+    ${field("pUnit","Unité de stock",`<select id="pUnit" name="unit" data-prev="${esc(p.unit||"g")}">${opt("g","grammes (g)",p.unit)}${opt("kg","kilos (kg)",p.unit)}${opt("l","litres (l)",p.unit)}${p.unit==="ml"?opt("ml","millilitres (ml) – ancien",p.unit):""}${opt("pce","pièces",p.unit)}</select>`)}
+    ${field("pCost","Coût par unité (CHF)",`<input id="pCost" name="cost" type="number" step="any" min="0" value="${p.cost??""}" placeholder="ex. 12 par kg">`)}
+    ${field("pMin","Alerte si moins de",`<input id="pMin" name="min" type="number" step="any" min="0" value="${p.min??""}" placeholder="ex. 3">`)}
     ${id?"":field("pInit","Stock actuel",`<input id="pInit" name="init" type="number" step="any" min="0" placeholder="0">`)+field("pExp","Valable jusqu’au",`<input id="pExp" name="expiry" type="date">`)}
   </div><p class="tiny muted">Le coût se met à jour tout seul à chaque achat (coût moyen pondéré).</p>${attBlock("Fiche technique, étiquette, photo du produit…")}
   <div class="formfoot">${id?`<button type="button" class="btn danger" data-act="delProduct" data-id="${id}" data-confirm="Supprimer le produit ?">Supprimer</button>`:"<span></span>"}<button class="btn primary">Enregistrer</button></div></form>`);
@@ -1233,7 +1246,7 @@ function menuSheet(id){
   ${attBlock()}
   <div class="formfoot">${id?`<button type="button" class="btn danger" data-act="delMenu" data-id="${id}" data-confirm="Supprimer la boisson ?">Supprimer</button>`:"<span></span>"}<button class="btn primary">Enregistrer</button></div></form>`);
 }
-function recipeLines(){return window.__recipe.map((l,i)=>{const u=l.p&&get("products",l.p)?get("products",l.p).unit:"";return `<div class="line l3"><select aria-label="Ingrédient" data-rline="${i}" data-k="p">${prodOptions(l.p)}</select><input aria-label="Quantité" type="number" step="any" min="0" inputmode="decimal" placeholder="${u||"qté"}" value="${l.q??""}" data-rline="${i}" data-k="q"><button type="button" class="x" data-act="delRLine" data-i="${i}" aria-label="Retirer">×</button></div>`}).join("")}
+function recipeLines(){return window.__recipe.map((l,i)=>{const u=l.p&&get("products",l.p)?get("products",l.p).unit:"";return `<div class="line l3"><select aria-label="Ingrédient" data-rline="${i}" data-k="p">${prodOptions(l.p)}</select><input aria-label="Quantité" type="number" step="any" min="0" inputmode="decimal" placeholder="${u==="l"||u==="kg"?u+" (ex. 0.15)":u||"qté"}" value="${l.q??""}" data-rline="${i}" data-k="q"><button type="button" class="x" data-act="delRLine" data-i="${i}" aria-label="Retirer">×</button></div>`}).join("")}
 function recipeCalc(price){const c=recipeCost(window.__recipe);price=ht(price);return `<span>Coût matière <b class="num">${chf(c)}</b></span><span>Marge${CFG.vat?" HT":""} <b class="num">${chf(price-c)}</b> ${marginPill(price?(price-c)/price:NaN)}</span>`}
 function eventFormSheet(id){
   const e=id?get("events",id):{date:today(),costs:[{l:"Emplacement",a:""}]};
@@ -1384,6 +1397,10 @@ document.addEventListener("input",e=>{
 });
 document.addEventListener("change",e=>{
   const t=e.target;
+  if(t.id==="pUnit"){const f=unitFactor(t.dataset.prev,t.value);if(f&&f!==1){
+      ["pMin","pInit"].forEach(k=>{const x=$("#"+k);if(x&&x.value!=="")x.value=Math.round(N(x.value)*f*1e6)/1e6});
+      const c=$("#pCost");if(c&&c.value!=="")c.value=Math.round(N(c.value)/f*1e5)/1e5}
+    t.dataset.prev=t.value}
   if(t.dataset.cline!==undefined&&t.dataset.k==="u"){window.__costs[+t.dataset.cline].u=t.value;$("#eCosts").innerHTML=costLines()}
   if(t.dataset.sline!==undefined&&t.dataset.k==="p"){window.__esales[+t.dataset.sline].p=t.value}
   if(t.dataset.line!==undefined&&t.dataset.k==="p"){window.__lines[+t.dataset.line].p=t.value;$("#puLines").innerHTML=purchaseLines()}
@@ -1405,10 +1422,12 @@ document.addEventListener("submit",e=>{
   const f=e.target;e.preventDefault();if(READONLY){toast("Ce compte peut seulement consulter les données.","bunny");return}
   const d=Object.fromEntries(new FormData(f));const id=f.dataset.id||undefined;const kind=f.dataset.submit;
   if(kind==="product"){
-    const o={...(id?get("products",id):{}),id,name:d.name.trim(),cat:d.cat,unit:d.unit,cost:N(d.cost)||0,min:N(d.min)||0,files:attCommit(),demo:false};
+    const old=id?get("products",id):null;const uf=old&&old.unit!==d.unit?unitFactor(old.unit,d.unit):null;
+    if(uf&&uf!==1)scaleProductQty(id,uf,all,put);
+    const o={...(old||{}),id,name:d.name.trim(),cat:d.cat,unit:d.unit,cost:N(d.cost)||0,min:N(d.min)||0,files:attCommit(),demo:false};
     const saved=put("products",o);
     if(!id&&N(d.init))put("moves",{productId:saved.id,qty:N(d.init),expiry:d.expiry||null,date:today(),reason:"Stock initial"});
-    closeSheet();toast(id?"Produit mis à jour.":"Produit ajouté au stock.","bear");
+    closeSheet();toast(uf&&uf!==1?"Produit mis à jour : stock, achats, carte et ventes convertis en "+({l:"litres",kg:"kilos",g:"grammes",ml:"millilitres"}[d.unit])+".":id?"Produit mis à jour.":"Produit ajouté au stock.","bear");
   }
   if(kind==="adjust"){
     const p=get("products",id);const cur=stockInfo()[id].stock;const diff=N(d.qty)-cur;
