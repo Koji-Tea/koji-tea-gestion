@@ -235,6 +235,14 @@ input[type=checkbox]{width:22px;height:22px;min-height:0;accent-color:var(--deep
 .line{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr) 40px;gap:6px;align-items:center}
 .line.l3{grid-template-columns:minmax(0,2fr) minmax(0,1fr) 40px}
 .line.l3d{grid-template-columns:minmax(0,220px) 40px}
+table.bilan tr.sec td{padding-top:14px;font-weight:700;color:var(--good);font-size:.85rem;border-bottom:none}
+table.bilan td.n{white-space:nowrap;vertical-align:top}
+.soldrow{display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid var(--line)}
+.soldrow .main{flex:1;min-width:0}.soldrow .main b{display:block}
+.soldrow .cnt{display:flex;align-items:center;gap:6px}.soldrow .cnt input{width:64px;text-align:center}
+.soldrow .cnt .btn{width:40px;height:40px;padding:0;justify-content:center}
+.line.l3s{grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) minmax(0,1fr) 40px}
+@media (max-width:520px){.line.l3s{grid-template-columns:1fr 1fr 40px}.line.l3s input[type=date]{grid-column:1/3}.line.l3s .x{grid-row:1;grid-column:3}.line.l3s{padding-bottom:8px;border-bottom:1px dashed var(--line)}}
 .line.l4c{grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1.1fr) 40px}
 .line.l4s{grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) 40px}
 @media (max-width:520px){.line.l4c{grid-template-columns:1fr 1fr 40px}.line.l4c input[list]{grid-column:1/3}.line.l4c .x{grid-row:1;grid-column:3}.line.l4s{grid-template-columns:1fr 1fr 40px;padding-bottom:8px;border-bottom:1px dashed var(--line)}.line.l4s input[type=date]{grid-column:1/3}.line.l4s .x{grid-row:1;grid-column:3}.line.l4s input[data-k=q]{grid-column:1/3}}
@@ -390,7 +398,7 @@ const ic=(n,extra="")=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColo
 /* ---------- Données ---------- */
 const COLS=["products","lots","moves","purchases","menu","events","sales","equipment","expenses","recipes","cashcounts"];
 let S=Object.fromEntries(COLS.map(c=>[c,new Map()]));
-let CFG={vat:true,vatRate:2.6,cardFee:1.5,twintFee:1.3};
+let CFG={vat:true,vatRate:2.6,cardFee:1.54,twintFee:1.3};
 let MODE="loading",DB=null,READONLY=false,LOADED=new Set();
 const LSKEY="kojitea-data-v1";
 const all=c=>[...S[c].values()];
@@ -398,6 +406,8 @@ const get=(c,id)=>S[c].get(id);
 let VER=0,CACHE={};
 const memo=(k,f)=>k in CACHE?CACHE[k]:(CACHE[k]=f());
 function changed(){VER++;CACHE={};scheduleRender()}
+/* Commission SumUp réelle : 1,54 % (avant : 1,5 % par défaut). Une seule fois, sur une config déjà enregistrée. */
+function fixFee(saved){if(!saved||saved.feeV2||READONLY)return;setTimeout(()=>{if(!READONLY)putCfg(+saved.cardFee===1.5?{cardFee:1.54,feeV2:true}:{feeV2:true})},0)}
 const chains=new Map();
 function enqueue(key,fn){const p=(chains.get(key)||Promise.resolve()).then(fn);chains.set(key,p.catch(()=>{}));return p}
 function clean(o){return JSON.parse(JSON.stringify(o))}
@@ -422,7 +432,7 @@ function put(col,o){
 function del(col,id){S[col].delete(id);changed();if(MODE==="cloud")cloudWrite(col,id,null);else saveLocal()}
 function putCfg(p){CFG={...CFG,...p};changed();if(MODE==="cloud")enqueue("config/main",()=>DB.doc("config/main").set(clean(CFG)).catch(dbErr));else saveLocal()}
 let saveT;function saveLocal(){clearTimeout(saveT);saveT=setTimeout(()=>{ls(LSKEY,JSON.stringify({cfg:CFG,data:Object.fromEntries(COLS.map(c=>[c,all(c)]))}))},150)}
-function loadLocal(){try{const j=JSON.parse(ls(LSKEY)||"null");if(!j)return;CFG={...CFG,...j.cfg};COLS.forEach(c=>{S[c]=new Map((j.data[c]||[]).map(o=>[o.id,o]))})}catch(e){}}
+function loadLocal(){try{const j=JSON.parse(ls(LSKEY)||"null");if(!j)return;CFG={...CFG,...j.cfg};fixFee(j.cfg);COLS.forEach(c=>{S[c]=new Map((j.data[c]||[]).map(o=>[o.id,o]))})}catch(e){}}
 
 async function initStore(){
   let db=null;
@@ -433,16 +443,26 @@ async function initStore(){
       DB.collection(c).onSnapshot(snap=>{S[c]=new Map(snap.docs.map(d=>[d.id,{...d.data(),id:d.id}]));LOADED.add(c);changed()},
         e=>{if(e&&e.code==="revoked"){READONLY=true;scheduleRender()}});
     });
-    DB.doc("config/main").onSnapshot(s=>{if(s.exists)CFG={...CFG,...s.data()};LOADED.add("config");changed()},()=>{});
+    DB.doc("config/main").onSnapshot(s=>{if(s.exists){CFG={...CFG,...s.data()};fixFee(s.data())}LOADED.add("config");changed()},()=>{});
     setTimeout(()=>{COLS.concat("config").forEach(c=>LOADED.add(c));changed()},8000);
   }else{MODE="local";loadLocal();COLS.concat("config").forEach(c=>LOADED.add(c));changed()}
 }
 const ready=()=>MODE!=="loading"&&LOADED.size>=COLS.length+1;
 
 /* ---------- Calculs ---------- */
-function costRatio(){return memo("ratio",()=>{const ms=all("menu").filter(m=>+m.price>0&&(m.recipe||[]).length);const r=ms.length?sum(ms,m=>recipeCost(m.recipe)/m.price)/ms.length:0;return r>0&&r<1?r:.3})}
-function manualTickets(){const out=[];all("events").forEach(e=>(e.sales||[]).forEach((x,i)=>{const amt=+x.a||0;if(!amt)return;const q=+x.q||0;
-  out.push({id:"man-"+e.id+"-"+i,manual:true,ts:(x.d||e.date)+"T12:00:00",eventId:e.id,pay:x.p||"Mixte",total:amt,cost:Math.round(amt*costRatio()*100)/100,items:[{m:"",n:"Ventes saisies",q,p:q?amt/q:0,c:q?amt*costRatio()/q:0,u:[]}]})}));return out}
+function menuCost(m){return !m?0:+m.cost>0?+m.cost:recipeCost(m.recipe)}
+const avg=a=>a.length?sum(a,x=>x)/a.length:0;
+function soldInfo(k){return memo("sold:"+k,()=>{
+  if(k==="any"){const ms=all("menu").filter(m=>!NOT_CUP.includes(m.cat));return {n:"boissons (type non précisé)",c:avg(ms.map(menuCost).filter(c=>c>0)),cup:true,hint:"coût moyen d’une boisson de la carte"}}
+  if(k.startsWith("cat:")){const cat=k.slice(4);let ms=all("menu").filter(m=>(m.cat||"Autres")===cat);if(ms.some(m=>m.active!==false))ms=ms.filter(m=>m.active!==false);
+    return {n:cat,c:avg(ms.map(menuCost).filter(c=>c>0)),cup:!NOT_CUP.includes(cat),hint:ms.length>1?"moyenne de "+ms.length+" boissons de la carte":ms.length?"selon la carte":"aucune boisson de ce type à la carte"}}
+  const m=get("menu",k);return m?{n:m.name,c:menuCost(m),cup:!NOT_CUP.includes(m.cat),hint:+m.cost>0?"prix de revient saisi":"selon la recette"}:{n:"boisson supprimée de la carte",c:0,cup:true,hint:""}})}
+function evSold(e){let l=(e.sold||[]).filter(x=>+x.q>0);if(!l.length&&!e.sold){const q=sum(e.sales||[],x=>+x.q||0);if(q)l=[{k:"any",q}]}
+  return l.map(x=>{const i=soldInfo(x.k);return {...x,q:+x.q,n:i.n,c:i.c,cup:i.cup,hint:i.hint,total:Math.round(i.c*x.q*100)/100}})}
+function manualTickets(){const out=[];all("events").forEach(e=>{const ss=(e.sales||[]).filter(x=>+x.a>0);if(!ss.length)return;
+  const sold=evSold(e),cogs=sum(sold,x=>x.total),cups=sum(sold.filter(x=>x.cup),x=>x.q),tot=sum(ss,x=>+x.a);
+  ss.forEach((x,i)=>{const amt=+x.a,c=tot?Math.round(cogs*amt/tot*100)/100:0,q=i===0?cups:0;
+  out.push({id:"man-"+e.id+"-"+i,manual:true,ts:(x.d||e.date)+"T12:00:00",eventId:e.id,pay:x.p||"Mixte",total:amt,...(x.f!=null?{fee:+x.f}:{}),cost:c,items:[{m:"",n:"Ventes saisies",q,p:q?amt/q:0,c:q?c/q:0,u:[]}]})})});return out}
 function tickets(){return memo("tickets",()=>all("sales").flatMap(b=>(b.tickets||[]).map(t=>({...t,_b:b.id,_demo:!!b.demo}))).concat(manualTickets()).sort((a,b)=>a.ts<b.ts?1:-1))}
 const evDates=e=>[...new Set((e.dates&&e.dates.length?e.dates:[e.date]).filter(Boolean))].sort();
 const evLast=e=>{const d=evDates(e);return d[d.length-1]||e.date};
@@ -475,14 +495,15 @@ function inRange(d,from,to){return (!from||d>=from)&&(!to||d<=to)}
 function salesStats(list){
   const rev=sum(list,t=>t.total),cogs=sum(list,t=>t.cost),cups=sum(list,t=>sum(t.items,i=>get("menu",i.m)&&get("menu",i.m).cat&&NOT_CUP.includes(get("menu",i.m).cat)?0:i.q));
   const fee={Carte:CFG.cardFee/100,TWINT:CFG.twintFee/100,"Espèces":0};
-  const fees=sum(list,t=>t.total*(fee[t.pay]||0));
+  const fees=sum(list,t=>t.fee!=null?t.fee:t.total*(fee[t.pay]||0));
   const vat=rev-ht(rev);
   return {rev,vat,net:rev-vat,cogs,cups,n:list.length,fees,gross:rev-vat-cogs,avg:list.length?rev/list.length:0}
 }
 function eventStats(ev){
   const list=tickets().filter(t=>t.eventId===ev.id);const s=salesStats(list);
+  const sold=evSold(ev),soldCost=sum(sold,x=>x.total);if(!list.some(t=>t.manual)&&soldCost){s.cogs+=soldCost;s.cups+=sum(sold.filter(x=>x.cup),x=>x.q)}
   const costs=sum(ev.costs||[],c=>costAmount(c,s.rev))+sum(all("expenses").filter(x=>x.eventId===ev.id),x=>x.amount);
-  return {...s,costs,profit:s.rev-s.vat-s.cogs-s.fees-costs,perHour:ev.hours?s.rev/ev.hours:null,list}
+  return {...s,costs,sold,soldCost,profit:s.rev-s.vat-s.cogs-s.fees-costs,perHour:ev.hours?s.rev/ev.hours:null,list}
 }
 function expenseEntries(){return memo("exp",()=>{
   const out=[];
@@ -725,7 +746,7 @@ VIEWS.caisse=()=>{
 };
 function recordSale(pay){
   const cart=UI.cart.filter(c=>get("menu",c.m));if(!cart.length)return;
-  const items=cart.map(c=>{const m=get("menu",c.m);return {m:m.id,n:m.name,q:c.q,p:+m.price,c:Math.round(recipeCost(m.recipe)*1000)/1000,u:(m.recipe||[]).filter(l=>l.p&&+l.q).map(l=>[l.p,+l.q])}});
+  const items=cart.map(c=>{const m=get("menu",c.m);return {m:m.id,n:m.name,q:c.q,p:+m.price,c:Math.round(menuCost(m)*1000)/1000,u:(m.recipe||[]).filter(l=>l.p&&+l.q).map(l=>[l.p,+l.q])}});
   const ev=ls("kojitea-event")||"";
   const t={id:uid(),ts:new Date().toISOString(),eventId:get("events",ev)?ev:"",items,total:Math.round(sum(items,i=>i.p*i.q)*100)/100,cost:Math.round(sum(items,i=>i.c*i.q)*100)/100,pay};
   const d=today();let n=0,b;
@@ -796,7 +817,7 @@ function stockInventory(){
 VIEWS.carte=()=>{
   const ms=all("menu").sort(byMenuCat);
   const body=ms.length?`<div class="card"><div class="list">
-    ${ms.map(m=>{const c=recipeCost(m.recipe),ph=ht(m.price),mg=ph?(ph-c)/ph:NaN;return `<div class="item click" data-act="editMenu" data-id="${m.id}"><span class="dot" style="width:16px;height:16px;background:${esc(m.color||"#C9945F")}"></span><div class="main"><b>${esc(m.name)}${m.active===false?` <span class="pill neutral">masquée</span>`:""}</b><span class="tiny muted">${esc(m.cat||"")} · coût matière ${chf(c)} · marge ${chf(ph-c)}${CFG.vat?" HT":""}${clipTag(m)}</span></div><div class="end"><b class="num">${chf(m.price)}</b><div>${marginPill(mg)}</div></div></div>`}).join("")}
+    ${ms.map(m=>{const c=menuCost(m),ph=ht(m.price),mg=ph?(ph-c)/ph:NaN;return `<div class="item click" data-act="editMenu" data-id="${m.id}"><span class="dot" style="width:16px;height:16px;background:${esc(m.color||"#C9945F")}"></span><div class="main"><b>${esc(m.name)}${m.active===false?` <span class="pill neutral">masquée</span>`:""}</b><span class="tiny muted">${esc(m.cat||"")} · prix de revient ${chf(c)} · marge ${chf(ph-c)}${CFG.vat?" HT":""}${clipTag(m)}</span></div><div class="end"><b class="num">${chf(m.price)}</b><div>${marginPill(mg)}</div></div></div>`}).join("")}
   </div><p class="tiny muted" style="margin-bottom:0">Le coût matière se calcule à partir de la recette et du coût moyen d’achat de chaque ingrédient.${CFG.vat?" La marge est calculée sur le prix hors TVA ("+num(CFG.vatRate,1)+" %).":""} Repère : au-dessus de 70 % c’est confortable, sous 55 % il faut revoir le prix ou la recette.</p></div>`
    :`<div class="card">${emptyBox("bear","Aucune boisson à la carte","Ajoutez une boisson, son prix et sa recette : la marge est calculée tout de suite.",`<button class="btn primary" data-act="newMenu">Ajouter une boisson</button>`)}</div>`;
   return head("Carte & marges","Prix de vente, recettes et marge de chaque boisson.",`<button class="btn primary" data-act="newMenu">${ic("plus")}Boisson</button>`)+body;
@@ -813,35 +834,52 @@ VIEWS.evenements=()=>{
     <div class="end">${s?`<b class="num" style="color:${s.profit<0?"var(--bad)":"var(--good)"}">${chf(s.profit)}</b><div class="tiny muted">${chf(s.rev)} de ventes</div>`:`<span class="pill info">${daysTo(e.date)<=0?"En cours":"Dans "+daysTo(e.date)+" j"}</span>`}</div></div>`;
   return head("Manifestations","Marchés, fêtes et événements : ce que chacun rapporte vraiment.",`<button class="btn primary" data-act="newEvent">${ic("plus")}Manifestation</button>`)+
   (evs.length?`<div class="stack">
+    ${st.some(x=>x.s.rev)?(()=>{const T=k=>sum(st,x=>x.s[k]);const rev=T("rev"),cogs=T("cogs"),oth=T("costs")+T("vat")+T("fees"),pr=T("profit");
+      return `<div class="kpis" style="grid-template-columns:repeat(auto-fit,minmax(140px,1fr))"><div class="kpi hero"><span class="label">Bénéfice de toutes les manifs</span><b>${chf(pr)}</b><small>${st.length} manifestation${st.length>1?"s":""} passée${st.length>1?"s":""}</small></div>
+      <div class="kpi"><span class="label">Argent encaissé</span><b>${chf(rev)}</b><small>${num(T("cups"))} boissons</small></div>
+      <div class="kpi"><span class="label">Coût des boissons</span><b>− ${chf(cogs)}</b><small>prix de revient</small></div>
+      <div class="kpi"><span class="label">Frais, TVA et commissions</span><b>− ${chf(oth)}</b><small>emplacements, factures…</small></div></div>`})():""}
     ${best&&best.s.rev?`<div class="banner" style="margin:0"><img alt="" src="${IMG.bear}"><div class="grow"><b>Meilleure manifestation : ${esc(best.e.name)}</b><div class="small muted">${chf(best.s.profit)} de bénéfice net, ${chf(best.s.rev)} de ventes${best.s.perHour?", soit "+chf(best.s.perHour)+" par heure":""}.</div></div></div>`:""}
     <div class="grid g2">
     <div class="card"><h2>À venir</h2>${up.length?`<div class="list">${up.map(e=>card(e)).join("")}</div>`:`<p class="small muted">Rien de prévu. Ajoutez la prochaine date pour la retrouver dans la caisse.</p>`}</div>
     <div class="card"><h2>Passées</h2>${st.length?`<div class="list">${st.map(({e,s})=>card(e,s)).join("")}</div>`:`<p class="small muted">Les résultats apparaîtront ici après la première manifestation.</p>`}</div>
   </div></div>`:`<div class="card">${emptyBox("chick","Aucune manifestation","Créez un événement, puis choisissez-le dans la caisse : chaque vente lui sera rattachée et vous verrez sa rentabilité.",`<button class="btn primary" data-act="newEvent">Créer une manifestation</button>`)}</div>`);
 };
+function feeDetail(list){const by={};let real=0;list.forEach(t=>{if(t.fee!=null){real+=t.fee;return}by[t.pay]=(by[t.pay]||0)+t.total});
+  const parts=[];if(by.Carte)parts.push(num(CFG.cardFee,2)+" % de "+chf(by.Carte)+" (carte)");if(by.TWINT)parts.push(num(CFG.twintFee,2)+" % de "+chf(by.TWINT)+" (TWINT)");if(real)parts.push(chf(real)+" de frais réels SumUp");
+  return parts.length?parts.join(" + "):by.Mixte?"aucune : paiement « Mixte », choisissez Carte ou TWINT pour la calculer":"aucune"}
 function eventSheet(id){
   const e=get("events",id);if(!e)return;const s=eventStats(e);
-  const by={};s.list.filter(t=>!t.manual).forEach(t=>t.items.forEach(i=>{by[i.n]=(by[i.n]||0)+i.q}));
-  const hrs={};s.list.filter(t=>!t.manual).forEach(t=>{const h=new Date(t.ts).getHours();hrs[h]=(hrs[h]||0)+t.total});
-  const hk=Object.keys(hrs).map(Number).sort((a,b)=>a-b);
-  const peak=hk.sort((a,b)=>hrs[b]-hrs[a])[0];
+  const app=s.list.filter(t=>!t.manual),man=s.list.filter(t=>t.manual);
+  const by={};app.forEach(t=>t.items.forEach(i=>{by[i.n]=(by[i.n]||0)+i.q}));
+  const hrs={};app.forEach(t=>{const h=new Date(t.ts).getHours();hrs[h]=(hrs[h]||0)+t.total});
+  const peak=Object.keys(hrs).map(Number).sort((a,b)=>hrs[b]-hrs[a])[0];
   const linked=all("expenses").filter(x=>x.eventId===e.id);attInit("events",e.id,e.files);
+  const pays={};s.list.forEach(t=>pays[t.pay]=(pays[t.pay]||0)+t.total);
+  const row=(l,v,sub)=>`<tr><td>${l}${sub?`<div class="tiny muted">${sub}</div>`:""}</td><td class="n">${v}</td></tr>`;
+  const sec=l=>`<tr class="sec"><td colspan="2">${l}</td></tr>`;
+  const appCost=sum(app,t=>t.cost),missing=man.length&&!s.sold.length;
+  const nf=(e.costs||[]).length+linked.length;
   openSheet(`<div class="sheet-head"><div><h2>${esc(e.name)}</h2><div class="small muted">${evWhen(e)}${e.place?" · "+esc(e.place):""}${e.hours?" · "+num(e.hours,1)+" h":""}</div></div><button class="x" data-act="close" aria-label="Fermer">×</button></div>
-  <div class="kpis" style="grid-template-columns:repeat(2,minmax(0,1fr))">
-    <div class="kpi hero"><span class="label">Bénéfice net</span><b>${chf(s.profit)}</b><small>${s.rev?pct(s.profit/s.rev)+" des ventes":"pas encore de vente"}</small></div>
-    <div class="kpi"><span class="label">Ventes</span><b>${chf(s.rev)}</b><small>${s.n} tickets · ${num(s.cups)} boissons</small></div>
-  </div>
-  <div class="tbl-wrap" style="margin-top:12px"><table><tbody>
-    <tr><td>Chiffre d’affaires${s.list.some(t=>t.manual)?` <span class="tiny muted">(dont ${chf(sum(s.list.filter(t=>t.manual),t=>t.total))} saisis à la main)</span>`:""}</td><td class="n">${chf(s.rev)}</td></tr>
-    <tr><td>Coût des ingrédients et emballages</td><td class="n">− ${chf(s.cogs)}</td></tr>
-    ${s.vat?`<tr><td>TVA sur les ventes (${num(CFG.vatRate,1)} %)</td><td class="n">− ${chf(s.vat)}</td></tr>`:""}
-    <tr><td>Commissions SumUp et TWINT (estimées)</td><td class="n">− ${chf(s.fees)}</td></tr>
-    ${(e.costs||[]).map(c=>`<tr><td>${esc(costLabel(c))}</td><td class="n">− ${chf(costAmount(c,s.rev))}</td></tr>`).join("")}
-    ${linked.map(x=>`<tr><td>${esc(x.label||x.cat)}</td><td class="n">− ${chf(x.amount)}</td></tr>`).join("")}
-    <tr class="total"><td>Bénéfice net</td><td class="n" style="color:${s.profit<0?"var(--bad)":"var(--good)"}">${chf(s.profit)}</td></tr>
+  <div class="kpi hero"><span class="label">Bénéfice de la manif</span><b>${chf(s.profit)}</b><small>${s.rev?"sur "+chf(s.rev)+" encaissés"+(s.cups?" · "+num(s.cups)+" boissons":""):"pas encore de vente"}</small></div>
+  ${missing?`<div class="alert warn" style="margin-top:12px"><span><b>Boissons pas encore comptées.</b> Leur coût n’est pas déduit, le bénéfice est donc trop haut. <a href="#" data-act="editEvent" data-id="${e.id}">Compter les boissons</a></span></div>`:""}
+  <div class="tbl-wrap" style="margin-top:12px"><table class="bilan"><tbody>
+    ${sec("Argent encaissé")}
+    ${Object.entries(pays).map(([p,v])=>row(p==="Mixte"?"Paiements mélangés":p==="Carte"?"Carte (SumUp)":esc(p),chf(v))).join("")||row("Aucune vente","0.00 CHF")}
+    ${app.length&&man.length?`<tr><td colspan="2" class="tiny muted">dont ${chf(sum(app,t=>t.total))} avec la caisse de l’app et ${chf(sum(man,t=>t.total))} saisis dans la manif</td></tr>`:""}
+    ${s.cogs||s.sold.length||app.length?sec("Ce que les boissons ont coûté"):""}
+    ${s.sold.map(x=>row(`${num(x.q)} ${esc(x.n)} × ${chf(x.c)}`,"− "+chf(x.total),x.c?"":"prix de revient inconnu : ajoutez la recette ou le prix de revient dans Carte & marges")).join("")}
+    ${app.length?row(`${num(sum(app,t=>sum(t.items,i=>i.q)))} articles vendus avec la caisse de l’app`,"− "+chf(appCost),"prix de revient de chaque boisson au moment de la vente"):""}
+    ${nf?sec("Frais de la manif"):""}
+    ${(e.costs||[]).map(c=>row(esc(c.l),"− "+chf(costAmount(c,s.rev)),c.u==="%"?num(c.a,1)+" % de "+chf(s.rev):"")).join("")}
+    ${linked.map(x=>row(esc(x.label||x.cat),"− "+chf(x.amount),"dépense liée à la manif")).join("")}
+    ${s.vat||s.fees?sec("Prélevé automatiquement"):""}
+    ${s.vat?row("TVA à reverser","− "+chf(s.vat),"comprise dans les ventes : "+num(CFG.vatRate,1)+" % sur "+chf(s.rev)):""}
+    ${s.fees||pays.Mixte?row("Commissions SumUp et TWINT","− "+chf(s.fees),feeDetail(s.list)):""}
+    <tr class="total"><td>Bénéfice de la manif</td><td class="n" style="color:${s.profit<0?"var(--bad)":"var(--good)"}">${chf(s.profit)}</td></tr>
   </tbody></table></div>
-  ${s.n?`<div class="row small" style="margin-top:10px;gap:16px"><span>Ticket moyen <b>${chf(s.avg)}</b></span>${s.perHour?`<span>Par heure <b>${chf(s.perHour)}</b></span>`:""}${peak!==undefined?`<span>Heure de pointe <b>${peak} h – ${peak+1} h</b></span>`:""}</div>
-  <div class="label" style="margin-top:14px">Boissons vendues</div><div class="row small" style="margin-top:6px">${Object.entries(by).sort((a,b)=>b[1]-a[1]).map(([n,q])=>`<span class="pill neutral">${q}× ${esc(n)}</span>`).join("")}</div>`:""}
+  ${s.rev?`<div class="row small" style="margin-top:10px;gap:16px">${s.cups?`<span>Gagné par boisson <b>${chf(s.profit/s.cups)}</b></span>`:""}${s.perHour?`<span>Ventes par heure <b>${chf(s.perHour)}</b></span>`:""}${peak!==undefined?`<span>Heure de pointe <b>${peak} h – ${peak+1} h</b></span>`:""}</div>`:""}
+  ${Object.keys(by).length?`<div class="label" style="margin-top:14px">Vendu avec la caisse de l’app</div><div class="row small" style="margin-top:6px">${Object.entries(by).sort((a,b)=>b[1]-a[1]).map(([n,q])=>`<span class="pill neutral">${q}× ${esc(n)}</span>`).join("")}</div>`:""}
   ${e.note?`<p class="small muted">${esc(e.note)}</p>`:""}
   ${attBlock()}
   <div class="formfoot"><button class="btn" data-act="editEvent" data-id="${e.id}">Modifier</button>${evLast(e)>=addDays(today(),-3)?`<button class="btn primary" data-act="sellAt" data-id="${e.id}">${ic("cash")}Vendre ici</button>`:""}</div>`);
@@ -1280,6 +1318,8 @@ function menuSheet(id){
   <div class="lines" id="mLines">${recipeLines()}</div>
   <button type="button" class="btn sm" style="margin-top:8px" data-act="addRLine">${ic("plus")}Ajouter un ingrédient</button>
   <div class="calc" style="margin-top:12px" id="mCalc">${recipeCalc(m.price)}</div>
+  <div class="fields" style="margin-top:12px">${field("mCost","Prix de revient d’un verre (facultatif)",`<input id="mCost" name="cost" type="number" step="0.01" min="0" inputmode="decimal" value="${+m.cost>0?m.cost:""}" placeholder="CHF, sinon calculé avec la recette">`,true)}</div>
+  <p class="tiny muted" style="margin:4px 0 0">Laissez vide pour que l’app le calcule avec la recette et le prix de vos achats. Remplissez-le si vous connaissez déjà le coût d’un verre : il remplace le calcul.</p>
   <label class="check" style="margin-top:12px"><input type="checkbox" name="active" ${m.active!==false?"checked":""}> Visible dans la caisse</label>
   ${attBlock()}
   <div class="formfoot">${id?`<button type="button" class="btn danger" data-act="delMenu" data-id="${id}" data-confirm="Supprimer la boisson ?">Supprimer</button>`:"<span></span>"}<button class="btn primary">Enregistrer</button></div></form>`);
@@ -1289,25 +1329,82 @@ function recipeCalc(price){const c=recipeCost(window.__recipe);price=ht(price);r
 function eventFormSheet(id){
   const e=id?get("events",id):{date:today(),costs:[{l:"Emplacement",a:""}]};
   attInit("events",id,e.files);window.__costs=(e.costs||[]).map(c=>({...c}));window.__dates=evDates(e).length?evDates(e):[today()];window.__esales=(e.sales||[]).map(x=>({...x}));
+  window.__sold={};(e.sold?e.sold.filter(x=>x.s!=="sumup"):evSold(e)).forEach(x=>window.__sold[x.k]=(window.__sold[x.k]||0)+(+x.q||0));
+  window.__simp=e.sumup?{file:e.sumup.file,rows:e.sumup.rows.map(r=>({...r}))}:null;
   openSheet(`<div class="sheet-head"><h2>${id?"Modifier la manifestation":"Nouvelle manifestation"}</h2><button class="x" data-act="close" aria-label="Fermer">×</button></div>
   <form data-submit="event" data-id="${id||""}"><div class="fields">
    ${field("eName","Nom",`<input id="eName" name="name" required value="${esc(e.name||"")}" placeholder="ex. Marché de Noël">`,true)}
    <div class="f wide"><span>Dates</span><div class="lines" id="eDates">${dateLines()}</div><div><button type="button" class="btn sm" data-act="addDLine">${ic("plus")}Ajouter un jour</button></div></div>
    ${field("eHours","Durée de vente totale (heures)",`<input id="eHours" name="hours" type="number" step="0.5" min="0" value="${e.hours??""}">`)}
    ${field("ePlace","Lieu",`<input id="ePlace" name="place" value="${esc(e.place||"")}" placeholder="ex. Montreux">`,true)}
-  </div><div class="label" style="margin:16px 0 6px">Frais de la manifestation</div><div class="lines" id="eCosts">${costLines()}</div>
-  <button type="button" class="btn sm" style="margin-top:8px" data-act="addCLine">${ic("plus")}Ajouter un frais</button>
-  <div class="label" style="margin:18px 0 4px">Résultat des ventes saisi à la main</div>
-  <p class="tiny muted" style="margin:0 0 8px">Pour les ventes faites sans la caisse de l’application, par exemple le total SumUp de la journée. Elles comptent dans le bénéfice de la manifestation et dans la comptabilité. Les ventes faites avec la caisse sont déjà comptées : ne les saisissez pas une deuxième fois.</p>
+  </div>
+  <h3 style="margin:22px 0 4px">1. Argent encaissé</h3>
+  <p class="tiny muted" style="margin:0 0 8px">Le total de la journée par moyen de paiement (carte, TWINT, espèces). Le plus simple : importer le relevé SumUp. Les ventes faites avec la caisse de l’app sont déjà comptées, ne les ajoutez pas ici.</p>
   <div class="lines" id="eSales">${saleLines()}</div>
-  <button type="button" class="btn sm" style="margin-top:8px" data-act="addSLine">${ic("plus")}Ajouter un résultat</button>
-   ${field("eNote","Notes",`<textarea id="eNote" name="note" placeholder="Météo, affluence, idées pour la prochaine fois…">${esc(e.note||"")}</textarea>`)}
+  <div class="row" style="margin-top:8px;gap:8px"><button type="button" class="btn sm" data-act="addSLine">${ic("plus")}Ajouter un montant</button>
+  <label class="btn sm">${ic("down")}Importer le relevé SumUp (CSV)<input type="file" accept=".csv,text/csv,text/plain" data-change="sumup" hidden></label></div>
+  <h3 style="margin:22px 0 4px">2. Boissons vendues</h3>
+  <p class="tiny muted" style="margin:0 0 8px">Les boissons vendues sans la caisse de l’app (encaissées avec SumUp, TWINT ou en espèces). L’app multiplie par le prix de revient d’un verre (calculé dans Carte & marges à partir de vos achats et de la recette).</p>
+  <div id="eSold">${soldLines()}</div>
+  <h3 style="margin:22px 0 4px">3. Frais de la manif</h3>
+  <p class="tiny muted" style="margin:0 0 8px">Emplacement, repas, parking, factures payées pour cette manif… Les dépenses de la Comptabilité liées à cette manif s’ajoutent aussi.</p>
+  <div class="lines" id="eCosts">${costLines()}</div>
+  <button type="button" class="btn sm" style="margin-top:8px" data-act="addCLine">${ic("plus")}Ajouter un frais</button>
+   <div style="margin-top:18px">${field("eNote","Notes",`<textarea id="eNote" name="note" placeholder="Météo, affluence, idées pour la prochaine fois…">${esc(e.note||"")}</textarea>`)}</div>
   ${attBlock("Contrat, facture de l’emplacement, photos du stand…")}
   <div class="formfoot">${id?`<button type="button" class="btn danger" data-act="delEvent" data-id="${id}" data-confirm="Supprimer la manifestation ?">Supprimer</button>`:"<span></span>"}<button class="btn primary">Enregistrer</button></div></form>`);
 }
+function soldKeys(){const cats=[...new Set(all("menu").map(m=>m.cat||"Autres"))].sort((a,b)=>catIdx(a)-catIdx(b));
+  const ks=cats.map(c=>"cat:"+c);Object.keys(window.__sold).forEach(k=>{if(!ks.includes(k))ks.push(k)});return ks}
+function soldLines(){const ks=soldKeys();const im=window.__simp;
+  const rows=ks.map(k=>{const i=soldInfo(k);const q=window.__sold[k]||"";return `<div class="soldrow"><div class="main"><b>${esc(k.startsWith("cat:")?i.n:i.n)}</b><span class="tiny muted">${i.c?"revient à "+chf(i.c)+" le verre · "+i.hint:i.hint||"prix de revient inconnu"}</span></div>
+    <div class="cnt"><button type="button" class="btn" data-act="soldStep" data-k="${esc(k)}" data-d="-1" aria-label="Un de moins">−</button><input type="number" min="0" step="1" inputmode="numeric" aria-label="Nombre de ${esc(i.n)}" value="${q}" placeholder="0" data-sold="${esc(k)}"><button type="button" class="btn" data-act="soldStep" data-k="${esc(k)}" data-d="1" aria-label="Un de plus">+</button></div></div>`}).join("");
+  const imp=im&&im.rows.length?`<div class="label" style="margin:14px 0 4px">Boissons du relevé SumUp${im.file?" · "+esc(im.file):""}</div>
+    <p class="tiny muted" style="margin:0 0 6px">Elles s’ajoutent aux compteurs ci-dessus. Indiquez à quelle boisson de la carte correspond chaque nom SumUp : l’app s’en souviendra.</p>
+    ${im.rows.map((r,j)=>`<div class="soldrow"><div class="main"><b>${num(r.q)} × ${esc(r.name)}</b></div><select aria-label="Boisson de la carte pour ${esc(r.name)}" data-simp="${j}" style="max-width:52%">${simpOptions(r.k)}</select></div>`).join("")}
+    <button type="button" class="btn sm danger" style="margin-top:8px" data-act="clearSumup">Retirer l’import SumUp</button>`:"";
+  return (ks.length?rows:`<p class="tiny muted">Ajoutez d’abord vos boissons dans Carte & marges.</p>`)+imp}
+function simpOptions(k){const ms=all("menu").sort(byMenuCat);const cats=[...new Set(ms.map(m=>m.cat||"Autres"))];
+  return `<option value="">Ne pas compter</option><optgroup label="Boissons de la carte">${ms.map(m=>opt(m.id,m.name,k)).join("")}</optgroup><optgroup label="Par type">${cats.map(c=>opt("cat:"+c,c,k)).join("")}</optgroup>`}
 function dateLines(){return window.__dates.map((d,i)=>`<div class="line l3d"><input aria-label="Jour ${i+1}" type="date" required value="${esc(d||"")}" data-dline="${i}">${window.__dates.length>1?`<button type="button" class="x" data-act="delDLine" data-i="${i}" aria-label="Retirer ce jour">×</button>`:"<span></span>"}</div>`).join("")}
 const PAYS=["Mixte","Carte","TWINT","Espèces"];
-function saleLines(){return window.__esales.length?window.__esales.map((x,i)=>`<div class="line l4s"><input aria-label="Jour" type="date" value="${esc(x.d||window.__dates[0]||"")}" data-sline="${i}" data-k="d"><input aria-label="Montant encaissé CHF" type="number" step="0.05" min="0" inputmode="decimal" placeholder="CHF" value="${x.a??""}" data-sline="${i}" data-k="a"><select aria-label="Paiement" data-sline="${i}" data-k="p">${PAYS.map(p=>opt(p,p,x.p||"Mixte")).join("")}</select><input aria-label="Nombre de boissons" type="number" step="1" min="0" inputmode="numeric" placeholder="Nb boissons (facultatif)" value="${x.q??""}" data-sline="${i}" data-k="q"><button type="button" class="x" data-act="delSLine" data-i="${i}" aria-label="Retirer">×</button></div>`).join(""):`<p class="tiny muted" style="margin:0">Aucun résultat saisi.</p>`}
+function saleLines(){return window.__esales.length?window.__esales.map((x,i)=>`<div class="line l3s"><input aria-label="Jour" type="date" value="${esc(x.d||window.__dates[0]||"")}" data-sline="${i}" data-k="d"><input aria-label="Montant encaissé CHF" type="number" step="0.05" min="0" inputmode="decimal" placeholder="CHF" value="${x.a??""}" data-sline="${i}" data-k="a"><select aria-label="Paiement" data-sline="${i}" data-k="p">${PAYS.map(p=>opt(p,p==="Mixte"?"Mélangé":p,x.p||"Mixte")).join("")}</select><button type="button" class="x" data-act="delSLine" data-i="${i}" aria-label="Retirer">×</button>${x.f!=null?`<span class="tiny muted" style="grid-column:1/-1;margin-top:-2px">Relevé SumUp · frais réels ${chf(x.f)}</span>`:""}</div>`).join("")+`<div class="tiny muted" style="text-align:right">Total encaissé <b>${chf(sum(window.__esales,x=>+x.a||0))}</b></div>`:`<p class="tiny muted" style="margin:0">Rien de saisi pour l’instant.</p>`}
+/* ---------- Import du relevé SumUp (CSV des transactions) ---------- */
+const nrm=x=>String(x||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/\s+/g," ").trim();
+function csvRows(t){t=t.replace(/^\ufeff/,"");const first=t.split(/\r?\n/)[0];const sep=[";",",","\t"].map(c=>[c,first.split(c).length]).sort((a,b)=>b[1]-a[1])[0][0];
+  const rows=[];let row=[],f="",q=false;for(let i=0;i<t.length;i++){const c=t[i];
+    if(q){if(c==='"'){if(t[i+1]==='"'){f+='"';i++}else q=false}else f+=c}
+    else if(c==='"')q=true;else if(c===sep){row.push(f);f=""}else if(c==="\n"||c==="\r"){if(c==="\r"&&t[i+1]==="\n")i++;row.push(f);f="";if(row.some(x=>x.trim()))rows.push(row);row=[]}else f+=c}
+  row.push(f);if(row.some(x=>x.trim()))rows.push(row);return rows}
+function pNum(v){v=String(v||"").replace(/[^\d,.\-]/g,"");if(!v)return NaN;if(v.includes(",")&&v.includes("."))v=v.lastIndexOf(",")>v.lastIndexOf(".")?v.replace(/\./g,"").replace(",","."):v.replace(/,/g,"");else if(v.includes(","))v=v.replace(",",".");return parseFloat(v)}
+function pDate(v){v=String(v||"");let m=v.match(/(\d{4})-(\d{1,2})-(\d{1,2})/);if(m)return m[1]+"-"+m[2].padStart(2,"0")+"-"+m[3].padStart(2,"0");
+  m=v.match(/(\d{1,2})[./](\d{1,2})[./](\d{4})/);if(m)return m[3]+"-"+m[2].padStart(2,"0")+"-"+m[1].padStart(2,"0");const d=new Date(v);return isNaN(d)?"":d.toISOString().slice(0,10)}
+function parseSumup(text){const rows=csvRows(text);const hi=rows.findIndex(r=>r.some(h=>/date|datum/.test(nrm(h)))&&r.some(h=>/montant|total|amount|betrag/.test(nrm(h))));if(hi<0)return null;
+  const H=rows[hi].map(nrm);const col=(re,not)=>H.findIndex(h=>re.test(h)&&!(not&&not.test(h)));
+  const money=/net|vers|payout|auszahl|frais|fee|gebuhr|tip|pourboire|tax|tva|mwst|rembours|refund/;
+  let cA=H.findIndex(h=>/total/.test(h)&&!money.test(h));if(cA<0)cA=col(/^(montant|amount|betrag|prix|price)/,money);
+  const cD=col(/^date|datum/,/vers|payout|auszahl/),cF=col(/frais|fee|gebuhr|commission/,/net|rembours|refund/),cT=col(/descr|produit|article|beschreib|libell|items?$|product/);
+  let cP=col(/moyen de paiement|mode de paiement|type de paiement|payment method|payment type|zahlungs/);if(cP<0)cP=col(/type de carte|card type|kartentyp/);
+  const cS=col(/^statut|^status/);
+  if(cA<0||cD<0)return null;
+  const tx=[];rows.slice(hi+1).forEach(r=>{const a=pNum(r[cA]);const d=pDate(r[cD]);if(!d||!isFinite(a)||!a)return;
+    if(cS>=0&&/echou|fail|annul|cancel|refus|declin|abgelehnt|storn/.test(nrm(r[cS])))return;
+    const pm=nrm(cP>=0?r[cP]:"");tx.push({d,a,f:cF>=0&&isFinite(pNum(r[cF]))?Math.abs(pNum(r[cF])):null,p:/twint/.test(pm)?"TWINT":/cash|espece|bar/.test(pm)?"Espèces":"Carte",t:cT>=0?String(r[cT]||"").trim():""})});
+  return {tx,hasFee:cF>=0,hasText:cT>=0}}
+function sumupGuess(name){const n=nrm(name),map=CFG.sumupMap||{};if(map[n]!==undefined&&(map[n]===""||get("menu",map[n])||String(map[n]).startsWith("cat:")))return map[n];
+  const ms=all("menu");const m=ms.find(m=>nrm(m.name)===n)||ms.find(m=>n.includes(nrm(m.name))||nrm(m.name).includes(n));return m?m.id:""}
+function importSumup(text,file){const r=parseSumup(text);if(!r||!r.tx.length){toast("Je n’ai pas reconnu ce fichier. Exportez les transactions depuis SumUp au format CSV.","bunny");return}
+  let tx=r.tx;const ds=window.__dates.filter(Boolean);const inEv=tx.filter(t=>ds.includes(t.d));let warn="";
+  if(window.__esales.some(x=>x.s!=="sumup"&&+x.a>0))warn+=" Si les montants déjà saisis viennent aussi de SumUp, supprimez-les pour ne pas compter deux fois.";
+  if(inEv.length)tx=inEv;else warn=" Attention : aucune vente aux dates de la manif, j’ai tout repris.";
+  const agg={};tx.forEach(t=>{const k=t.d+"|"+t.p;const x=agg[k]=agg[k]||{d:t.d,p:t.p,a:0,f:0,s:"sumup"};x.a+=t.a;x.f+=t.f||0});
+  window.__esales=window.__esales.filter(x=>x.s!=="sumup").concat(Object.values(agg).map(x=>({...x,a:Math.round(x.a*100)/100,...(r.hasFee?{f:Math.round(x.f*100)/100}:{f:undefined})})));
+  window.__esales.forEach(x=>{if(x.f===undefined)delete x.f});
+  const items={};tx.filter(t=>t.a>0).forEach(t=>{const parts=t.t?t.t.split(/\s*[,;]\s*/).filter(Boolean):["Montant libre (sans nom)"];
+    parts.forEach(pt=>{const m=pt.match(/^(\d+)\s*[x×]\s*(.+)$/i);const q=m?+m[1]:1,n=(m?m[2]:pt).trim();items[n]=(items[n]||0)+q})});
+  window.__simp={file,rows:Object.entries(items).sort((a,b)=>b[1]-a[1]).map(([name,q])=>({name,q,k:sumupGuess(name)}))};
+  $("#eSales").innerHTML=saleLines();$("#eSold").innerHTML=soldLines();
+  toast(`Relevé importé : ${tx.length} vente${tx.length>1?"s":""}, ${chf(sum(tx,t=>t.a))}.${warn}`,"bear")}
 function costLines(){return window.__costs.map((c,i)=>`<div class="line l4c"><input aria-label="Frais" list="costNames" value="${esc(c.l||"")}" placeholder="ex. Emplacement" data-cline="${i}" data-k="l"><input aria-label="Montant" type="number" step="0.05" min="0" inputmode="decimal" placeholder="${c.u==="%"?"%":"CHF"}" value="${c.a??""}" data-cline="${i}" data-k="a"><select aria-label="Unité" data-cline="${i}" data-k="u">${opt("CHF","CHF",c.u||"CHF")}${opt("%","% du CA",c.u)}</select><button type="button" class="x" data-act="delCLine" data-i="${i}" aria-label="Retirer">×</button></div>`).join("")+`<datalist id="costNames"><option value="Emplacement"><option value="Transport"><option value="Électricité"><option value="Parking"><option value="Aide / personnel"><option value="Glace"><option value="Commission sur le chiffre d’affaires"><option value="Consigne des verres"></datalist>`}
 function equipSheet(id){
   const m=id?get("equipment",id):{qty:1,state:"Bon état",date:today(),compta:true};attInit("equipment",id,m.files);
@@ -1366,7 +1463,9 @@ const ACT={
   addCLine:()=>{window.__costs.push({});$("#eCosts").innerHTML=costLines()},
   addDLine:()=>{const l=window.__dates[window.__dates.length-1];window.__dates.push(l?addDays(l,1):today());$("#eDates").innerHTML=dateLines()},
   delDLine:el=>{window.__dates.splice(+el.dataset.i,1);$("#eDates").innerHTML=dateLines()},
-  addSLine:()=>{window.__esales.push({d:window.__dates[window.__esales.length]||window.__dates[0],p:"Mixte"});$("#eSales").innerHTML=saleLines()},
+  soldStep:el=>{const k=el.dataset.k;window.__sold[k]=Math.max(0,(+window.__sold[k]||0)+(+el.dataset.d));const i=document.querySelector(`[data-sold="${CSS.escape(k)}"]`);if(i)i.value=window.__sold[k]||""},
+  clearSumup:()=>{window.__simp=null;window.__esales=window.__esales.filter(x=>x.s!=="sumup");$("#eSales").innerHTML=saleLines();$("#eSold").innerHTML=soldLines()},
+  addSLine:()=>{window.__esales.push({d:window.__dates[window.__esales.length]||window.__dates[0],p:"Carte"});$("#eSales").innerHTML=saleLines()},
   delSLine:el=>{window.__esales.splice(+el.dataset.i,1);$("#eSales").innerHTML=saleLines()},
   delCLine:el=>{window.__costs.splice(+el.dataset.i,1);$("#eCosts").innerHTML=costLines()},
   delEvent:el=>{delFiles(get("events",el.dataset.id));del("events",el.dataset.id);closeSheet()},
@@ -1430,7 +1529,8 @@ document.addEventListener("input",e=>{
   if(t.dataset.rline!==undefined){window.__recipe[+t.dataset.rline][t.dataset.k]=t.dataset.k==="q"?N(t.value):t.value;$("#mCalc").innerHTML=recipeCalc($("#mPrice").value)}
   if(t.dataset.cline!==undefined){window.__costs[+t.dataset.cline][t.dataset.k]=t.dataset.k==="a"?N(t.value):t.value}
   if(t.dataset.dline!==undefined){window.__dates[+t.dataset.dline]=t.value}
-  if(t.dataset.sline!==undefined){window.__esales[+t.dataset.sline][t.dataset.k]=t.dataset.k==="a"||t.dataset.k==="q"?N(t.value):t.value}
+  if(t.dataset.sline!==undefined){window.__esales[+t.dataset.sline][t.dataset.k]=t.dataset.k==="a"?N(t.value):t.value}
+  if(t.dataset.sold!==undefined){window.__sold[t.dataset.sold]=Math.max(0,N(t.value)||0)}
   if(t.dataset.input==="recalc")$("#mCalc").innerHTML=recipeCalc(t.value);
 });
 document.addEventListener("change",e=>{
@@ -1441,6 +1541,8 @@ document.addEventListener("change",e=>{
     t.dataset.prev=t.value}
   if(t.dataset.cline!==undefined&&t.dataset.k==="u"){window.__costs[+t.dataset.cline].u=t.value;$("#eCosts").innerHTML=costLines()}
   if(t.dataset.sline!==undefined&&t.dataset.k==="p"){window.__esales[+t.dataset.sline].p=t.value}
+  if(t.dataset.simp!==undefined&&window.__simp){window.__simp.rows[+t.dataset.simp].k=t.value}
+  if(t.dataset.change==="sumup"&&t.files[0]){const fl=t.files[0];const r=new FileReader();r.onload=()=>{importSumup(String(r.result),fl.name);t.value=""};r.readAsText(fl)}
   if(t.dataset.line!==undefined&&t.dataset.k==="p"){window.__lines[+t.dataset.line].p=t.value;$("#puLines").innerHTML=purchaseLines()}
   if(t.dataset.rline!==undefined&&t.dataset.k==="p"){window.__recipe[+t.dataset.rline].p=t.value;$("#mLines").innerHTML=recipeLines();$("#mCalc").innerHTML=recipeCalc($("#mPrice").value)}
   if(t.dataset.lotexp!==undefined){if(READONLY){toast("Ce compte peut seulement consulter les données.","bunny");return}
@@ -1490,14 +1592,18 @@ document.addEventListener("submit",e=>{
   }
   if(kind==="menu"){
     const recipe=window.__recipe.filter(l=>l.p&&N(l.q)>0).map(l=>({p:l.p,q:+l.q}));
-    put("menu",{...(id?get("menu",id):{}),id,name:d.name.trim(),cat:d.cat||"Autres",price:N(d.price)||0,color:d.color||"#C9945F",recipe,active:!!d.active,files:attCommit(),demo:false});
+    put("menu",{...(id?get("menu",id):{}),id,name:d.name.trim(),cat:d.cat||"Autres",price:N(d.price)||0,cost:N(d.cost)||0,color:d.color||"#C9945F",recipe,active:!!d.active,files:attCommit(),demo:false});
     closeSheet();toast("Carte mise à jour.","bear");
   }
   if(kind==="event"){
     const costs=window.__costs.filter(c=>(c.l||"").trim()&&N(c.a)>0).map(c=>({l:c.l.trim(),a:+c.a,u:c.u==="%"?"%":"CHF"}));
     const dates=[...new Set(window.__dates.filter(Boolean))].sort();if(!dates.length){toast("Indiquez au moins une date.","bunny");return}
-    const sales=window.__esales.filter(x=>N(x.a)>0).map(x=>({d:x.d||dates[0],a:+x.a,p:x.p||"Mixte",q:N(x.q)||0}));
-    const ev=put("events",{...(id?get("events",id):{}),id,name:d.name.trim(),date:dates[0],dates,sales,hours:N(d.hours),place:d.place.trim(),note:d.note,costs,files:attCommit(),demo:false});
+    const sales=window.__esales.filter(x=>N(x.a)>0).map(x=>({d:x.d||dates[0],a:+x.a,p:x.p||"Mixte",...(x.f!=null?{f:+x.f}:{}),...(x.s?{s:x.s}:{})}));
+    const im=window.__simp&&window.__simp.rows.length?window.__simp:null;
+    const sold=Object.entries(window.__sold).filter(([k,q])=>+q>0).map(([k,q])=>({k,q:+q}));
+    if(im){const agg={};im.rows.filter(r=>r.k).forEach(r=>agg[r.k]=(agg[r.k]||0)+r.q);Object.entries(agg).forEach(([k,q])=>sold.push({k,q,s:"sumup"}));
+      const map={...(CFG.sumupMap||{})};let ch=false;im.rows.forEach(r=>{const n=nrm(r.name);if(map[n]!==r.k){map[n]=r.k;ch=true}});if(ch)putCfg({sumupMap:map})}
+    const ev=put("events",{...(id?get("events",id):{}),id,name:d.name.trim(),date:dates[0],dates,sales,sold,sumup:im?{file:im.file||"",rows:im.rows.map(r=>({name:r.name,q:r.q,k:r.k||""}))}:null,hours:N(d.hours),place:d.place.trim(),note:d.note,costs,files:attCommit(),demo:false});
     closeSheet();toast("Manifestation enregistrée.","bear");if(!id&&dates.includes(today()))ls("kojitea-event",ev.id);
   }
   if(kind==="equip"){put("equipment",{...(id?get("equipment",id):{}),id,name:d.name.trim(),cat:d.cat.trim()||"Autre",qty:N(d.qty)||1,price:N(d.price),date:d.date,state:d.state,place:d.place.trim(),note:d.note,compta:!!d.compta,files:attCommit(),demo:false});closeSheet();toast("Matériel enregistré.","bear")}
