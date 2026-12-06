@@ -1315,7 +1315,8 @@ function eventSalesSheet(id){
   window.__dates=evDates(e);window.__costs=(e.costs||[]).map(c=>({...c}));if(!window.__costs.length)window.__costs=[{l:"Emplacement"}];
   const ss=e.sales||[];const cash=sum(ss.filter(x=>x.s!=="sumup"&&x.p==="Espèces"),x=>+x.a||0),tw=sum(ss.filter(x=>x.s!=="sumup"&&x.p==="TWINT"),x=>+x.a||0);
   window.__sumsales=ss.filter(x=>x.s==="sumup").map(x=>({...x}));
-  window.__esales=ss.filter(x=>x.s!=="sumup"&&x.p!=="Espèces"&&x.p!=="TWINT").map(x=>({...x}));
+  window.__esales=ss.filter(x=>x.s!=="sumup"&&x.s!=="card"&&x.p!=="Espèces"&&x.p!=="TWINT").map(x=>({...x}));
+  const card=Math.round(sum(ss.filter(x=>x.s==="sumup"||x.s==="card"),x=>+x.a||0)*100)/100;
   window.__sold={};(e.sold?e.sold.filter(x=>x.s!=="sumup"):evSold(e)).forEach(x=>window.__sold[x.k]=(window.__sold[x.k]||0)+(+x.q||0));
   window.__simp=e.sumup&&e.sumup.rows?{file:e.sumup.file,rows:e.sumup.rows.map(r=>({...r,sure:true}))}:null;
   const hasMan=Object.values(window.__sold).some(q=>q>0);
@@ -1323,8 +1324,9 @@ function eventSalesSheet(id){
   <form data-submit="evsales" data-id="${id}"><div class="fields">
    ${field("sCash","Espèces reçues (CHF)",`<input id="sCash" name="cash" type="number" step="0.05" min="0" inputmode="decimal" placeholder="0.00" value="${cash||""}" data-input="stot">`)}
    ${field("sTwint","TWINT direct (CHF)",`<input id="sTwint" name="twint" type="number" step="0.05" min="0" inputmode="decimal" placeholder="0.00" value="${tw||""}" data-input="stot">`)}
+   ${field("sCard","Carte SumUp (CHF)",`<input id="sCard" name="card" type="number" step="0.05" min="0" inputmode="decimal" placeholder="0.00" value="${card||""}" data-input="stot">`)}
   </div>
-  <div class="label" style="margin:18px 0 6px">Carte SumUp</div>
+  <div class="label" style="margin:18px 0 6px">Boissons vendues par carte <span class="muted" style="font-weight:400">(facultatif)</span></div>
   <div id="eSum">${sumupBox()}</div>
   <div class="label" style="margin:18px 0 6px">Frais (stand, repas, parking…)</div>
   <div class="lines" id="eCosts">${costLines()}</div>
@@ -1335,15 +1337,15 @@ function eventSalesSheet(id){
   <div class="formfoot"><span></span><button class="btn primary">Enregistrer</button></div></form>`);
 }
 function salesTotal(){const v=k=>{const i=$("#"+k);return i?N(i.value)||0:null};
-  const c=v("sCash"),t=v("sTwint");
-  const card=sum(window.__sumsales,x=>+x.a||0),oth=sum(window.__esales,x=>+x.a||0),tot=(c||0)+(t||0)+card+oth;
+  const c=v("sCash"),t=v("sTwint"),card=v("sCard")||0;
+  const oth=sum(window.__esales,x=>+x.a||0),tot=(c||0)+(t||0)+card+oth;
   return `<span>Total encaissé</span><b class="num">${chf(tot)}</b>`}
 function sumupBox(){const ss=window.__sumsales,im=window.__simp;
   const pick=`<label class="btn ${ss.length?"sm":"primary"}">${ic("down")}${ss.length?"Remplacer le relevé":"Importer le relevé SumUp"}<input type="file" accept=".csv,text/csv,text/plain" data-change="sumup" hidden></label>`;
-  if(!ss.length&&!(im&&im.rows.length))return pick+`<p class="tiny muted" style="margin:6px 0 0">Dans SumUp : Ventes → Exporter → Transactions (CSV).</p>`;
+  if(!ss.length&&!(im&&im.rows.length))return pick+`<p class="tiny muted" style="margin:6px 0 0">Pour savoir quelles boissons ont été vendues. Le montant carte se remplit tout seul. Dans SumUp : Ventes → Exporter → Transactions (CSV).</p>`;
   const card=sum(ss,x=>+x.a||0),fee=sum(ss,x=>+x.f||0),rows=im?im.rows:[],unsure=rows.filter(r=>!r.sure);
   const sel=(r,j)=>`<div class="soldrow"><div class="main"><b>${num(r.q)} × ${esc(r.name)}</b></div><select aria-label="Boisson de la carte pour ${esc(r.name)}" data-simp="${j}" style="max-width:52%">${simpOptions(r.k)}</select></div>`;
-  return `<div class="sumok"><b>✓ ${chf(card)} par carte</b>${fee?` <span class="tiny muted">· ${chf(fee)} de frais SumUp</span>`:""}
+  return `<div class="sumok"><b>✓ Relevé importé : ${chf(card)}</b>${fee?` <span class="tiny muted">· ${chf(fee)} de frais SumUp</span>`:""}
     ${rows.length?`<div class="small" style="margin-top:4px">${rows.map(r=>num(r.q)+" "+esc(r.name)).join(" · ")}</div>`:""}</div>
     ${unsure.length?`<p class="small" style="margin:10px 0 4px"><b>À quelle boisson de la carte ça correspond ?</b></p>${rows.map((r,j)=>r.sure?"":sel(r,j)).join("")}`:""}
     ${rows.length&&rows.length>unsure.length?`<details class="more"><summary>Vérifier les boissons reconnues</summary>${rows.map((r,j)=>r.sure?sel(r,j):"").join("")}</details>`:""}
@@ -1395,6 +1397,7 @@ function importSumup(text,file){const r=parseSumup(text);if(!r||!r.tx.length){to
     parts.forEach(pt=>{const ms=[...pt.matchAll(/(\d+)\s*[x×]\s+(.+?)(?=\s+\d+\s*[x×]\s|$)/gi)];
       (ms.length?ms.map(m=>[+m[1],m[2]]):[[1,pt]]).forEach(([q,n])=>{n=n.trim();if(n)items[n]=(items[n]||0)+q})})});
   window.__simp={file,rows:Object.entries(items).sort((a,b)=>b[1]-a[1]).map(([name,q])=>({name,q,...sumupGuess(name)}))};
+  const ci=$("#sCard");if(ci)ci.value=Math.round(sum(window.__sumsales,x=>+x.a||0)*100)/100||"";
   $("#eSum").innerHTML=sumupBox();$("#sTot").innerHTML=salesTotal();
   toast(`Relevé importé : ${tx.length} vente${tx.length>1?"s":""}, ${chf(sum(tx,t=>t.a))}.${warn}`,"bear")}
 function costLines(){return window.__costs.map((c,i)=>`<div class="line l4c"><input aria-label="Frais" list="costNames" value="${esc(c.l||"")}" placeholder="ex. Emplacement" data-cline="${i}" data-k="l"><input aria-label="Montant" type="number" step="0.05" min="0" inputmode="decimal" placeholder="${c.u==="%"?"%":"CHF"}" value="${c.a??""}" data-cline="${i}" data-k="a"><select aria-label="Unité" data-cline="${i}" data-k="u">${opt("CHF","CHF",c.u||"CHF")}${opt("%","% du CA",c.u)}</select><button type="button" class="x" data-act="delCLine" data-i="${i}" aria-label="Retirer">×</button></div>`).join("")+`<datalist id="costNames"><option value="Emplacement"><option value="Transport"><option value="Électricité"><option value="Parking"><option value="Aide / personnel"><option value="Glace"><option value="Commission sur le chiffre d’affaires"><option value="Consigne des verres"></datalist>`}
@@ -1456,7 +1459,7 @@ const ACT={
   addDLine:()=>{const l=window.__dates[window.__dates.length-1];window.__dates.push(l?addDays(l,1):today());$("#eDates").innerHTML=dateLines()},
   delDLine:el=>{window.__dates.splice(+el.dataset.i,1);$("#eDates").innerHTML=dateLines()},
   soldStep:el=>{const k=el.dataset.k;window.__sold[k]=Math.max(0,(+window.__sold[k]||0)+(+el.dataset.d));const i=document.querySelector(`[data-sold="${CSS.escape(k)}"]`);if(i)i.value=window.__sold[k]||""},
-  clearSumup:()=>{window.__simp=null;window.__sumsales=[];$("#eSum").innerHTML=sumupBox();$("#sTot").innerHTML=salesTotal()},
+  clearSumup:()=>{window.__simp=null;window.__sumsales=[];$("#eSum").innerHTML=sumupBox()},
   evSales:el=>eventSalesSheet(el.dataset.id),
   addSLine:()=>{window.__esales.push({d:window.__dates[window.__esales.length]||window.__dates[0],p:"Carte"});$("#eSales").innerHTML=saleLines()},
   delSLine:el=>{window.__esales.splice(+el.dataset.i,1);$("#eSales").innerHTML=saleLines();if($("#sTot"))$("#sTot").innerHTML=salesTotal()},
@@ -1599,7 +1602,9 @@ document.addEventListener("submit",e=>{
     const costs=window.__costs.filter(c=>(c.l||"").trim()&&N(c.a)>0).map(c=>({l:c.l.trim(),a:+c.a,u:c.u==="%"?"%":"CHF"}));
     const sales=[];if(N(d.cash)>0)sales.push({d:dl,a:+d.cash,p:"Espèces"});if(N(d.twint)>0)sales.push({d:dl,a:+d.twint,p:"TWINT"});
     window.__esales.filter(x=>N(x.a)>0).forEach(x=>sales.push({d:x.d||dl,a:+x.a,p:x.p||"Mixte",...(x.f!=null?{f:+x.f}:{})}));
-    window.__sumsales.forEach(x=>sales.push({d:x.d,a:+x.a,p:x.p,...(x.f!=null?{f:+x.f}:{}),s:"sumup"}));
+    const cardV=Math.round((N(d.card)||0)*100)/100,impV=Math.round(sum(window.__sumsales,x=>+x.a||0)*100)/100;
+    if(window.__sumsales.length&&Math.abs(cardV-impV)<0.01)window.__sumsales.forEach(x=>sales.push({d:x.d,a:+x.a,p:x.p,...(x.f!=null?{f:+x.f}:{}),s:"sumup"}));
+    else if(cardV>0)sales.push({d:dl,a:cardV,p:"Carte",s:"card"});
     const im=window.__simp&&window.__simp.rows.length?window.__simp:null;
     const sold=Object.entries(window.__sold).filter(([k,q])=>+q>0).map(([k,q])=>({k,q:+q}));
     if(im){const agg={};im.rows.filter(r=>r.k).forEach(r=>agg[r.k]=(agg[r.k]||0)+r.q);Object.entries(agg).forEach(([k,q])=>sold.push({k,q,s:"sumup"}));
