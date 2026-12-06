@@ -1335,6 +1335,7 @@ function eventSalesSheet(id){
   ${window.__esales.length?`<details class="more" open><summary>Autres montants saisis avant</summary><p class="tiny muted" style="margin:4px 0 8px">Si ces montants viennent déjà de SumUp, supprimez-les.</p><div class="lines" id="eSales">${saleLines()}</div></details>`:""}
   <div class="stot" id="sTot">${salesTotal()}</div>
   <div class="formfoot"><span></span><button class="btn primary">Enregistrer</button></div></form>`);
+  $("#sTot").innerHTML=salesTotal();
 }
 function salesTotal(){const v=k=>{const i=$("#"+k);return i?N(i.value)||0:null};
   const c=v("sCash"),t=v("sTwint"),card=v("sCard")||0;
