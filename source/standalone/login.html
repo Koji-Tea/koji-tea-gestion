@@ -10,7 +10,11 @@
 </div>
 <script>
 "use strict";
-if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
+if("serviceWorker" in navigator){const hadSW=!!navigator.serviceWorker.controller;navigator.serviceWorker.register("sw.js").then(r=>{document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")r.update().catch(()=>{})})}).catch(()=>{});
+  /* Nouvelle version en ligne : recharge l'app tout seul (sauf si un formulaire est ouvert, alors au prochain retour sur l'app). */
+  let upd=false;const go=()=>{const sh=document.getElementById("sheetRoot");if(sh&&sh.innerHTML.trim()){upd=true;return}location.reload()};
+  navigator.serviceWorker.addEventListener("controllerchange",()=>{if(hadSW)go()});
+  document.addEventListener("visibilitychange",()=>{if(upd&&document.visibilityState==="visible")go()});}
 window.KOJI_DB_PROVIDER=()=>new Promise(resolve=>{
   if(!window.KOJI_FIREBASE_CONFIG){resolve(null);return}
   if(!window.firebase){document.getElementById("login").hidden=false;document.getElementById("loginForm").innerHTML='<h2 style="text-align:center">Connexion impossible</h2><p class="small" style="text-align:center">Vérifiez la connexion internet, puis rechargez la page.</p>';return}
